@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">AndroidWebRtcLab</string>
+    <string name="hello_from_java">Hello from Java</string>
+</resources>
