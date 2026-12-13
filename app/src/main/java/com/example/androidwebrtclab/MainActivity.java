@@ -25,6 +25,34 @@ public class MainActivity extends AppCompatActivity {
         messageView.setText(messageFromCpp);
         engineHandle = NativeBridge.createEngine();
         Log.i(TAG, "createEngine handle=" + engineHandle);
+        if (engineHandle > 0) {
+            int status;
+
+            // 第一次启动
+            status = NativeBridge.startEngine(engineHandle);
+            Log.i(TAG, "startEngine status=" + status);
+
+            status = NativeBridge.startEngine(engineHandle);
+            Log.i(TAG, "startEngine again status=" + status);
+
+            // 第一次停止
+            status = NativeBridge.stopEngine(engineHandle);
+            Log.i(TAG, "stopEngine status=" + status);
+
+            // 重复停止
+            status = NativeBridge.stopEngine(engineHandle);
+            Log.i(TAG, "stopEngine status=" + status);
+
+            // 停止后重新启动
+            status = NativeBridge.startEngine(engineHandle);
+            Log.i(TAG, "restartEngine status=" + status);
+
+            // 再次停止
+            status = NativeBridge.stopEngine(engineHandle);
+            Log.i(TAG, "stopEngine status=" + status);
+
+
+        }
 
         messageView.setOnClickListener(view->finish());
 

@@ -45,6 +45,48 @@ Java_com_example_androidwebrtclab_NativeBridge_createEngine(JNIEnv*, jclass) {
 }
 
 extern "C" JNIEXPORT jint JNICALL
+Java_com_example_androidwebrtclab_NativeBridge_startEngine(
+        JNIEnv*, jclass, jlong handle) {
+    if (handle <= 0) {
+        return RTC_E_ARGUMENT;
+    }
+
+    try {
+        std::lock_guard<std::mutex> lock(engine_table_mutex);
+
+        auto it = engine_table.find(handle);
+        if (it == engine_table.end()) {
+            return RTC_E_STATE;
+        }
+
+        return rtc_engine_start(it->second.get());
+    } catch (...) {
+        return RTC_E_INTERNAL;
+    }
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_example_androidwebrtclab_NativeBridge_stopEngine(
+        JNIEnv*, jclass, jlong handle) {
+    if (handle <= 0) {
+        return RTC_E_ARGUMENT;
+    }
+
+    try {
+        std::lock_guard<std::mutex> lock(engine_table_mutex);
+
+        auto it = engine_table.find(handle);
+        if (it == engine_table.end()) {
+            return RTC_E_STATE;
+        }
+
+        return rtc_engine_stop(it->second.get());
+    } catch (...) {
+        return RTC_E_INTERNAL;
+    }
+}
+
+extern "C" JNIEXPORT jint JNICALL
 Java_com_example_androidwebrtclab_NativeBridge_destroyEngine(JNIEnv*, jclass, jlong handle) {
     if (handle <= 0) {
         return -1; // 有效编号从1开始
