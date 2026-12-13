@@ -12,7 +12,7 @@ import android.util.Log;
 
 public class MainActivity extends AppCompatActivity {
     private static final String TAG = "RtcEngineLab";
-    private long engineHandle = 0;
+    private RtcEngine engine;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -23,36 +23,41 @@ public class MainActivity extends AppCompatActivity {
         //messageView.setText(R.string.hello_from_java);
         String messageFromCpp = NativeBridge.helloFromCpp();
         messageView.setText(messageFromCpp);
-        engineHandle = NativeBridge.createEngine();
-        Log.i(TAG, "createEngine handle=" + engineHandle);
-        if (engineHandle > 0) {
-            int status;
 
-            // 第一次启动
-            status = NativeBridge.startEngine(engineHandle);
-            Log.i(TAG, "startEngine status=" + status);
-
-            status = NativeBridge.startEngine(engineHandle);
-            Log.i(TAG, "startEngine again status=" + status);
-
-            // 第一次停止
-            status = NativeBridge.stopEngine(engineHandle);
-            Log.i(TAG, "stopEngine status=" + status);
-
-            // 重复停止
-            status = NativeBridge.stopEngine(engineHandle);
-            Log.i(TAG, "stopEngine status=" + status);
-
-            // 停止后重新启动
-            status = NativeBridge.startEngine(engineHandle);
-            Log.i(TAG, "restartEngine status=" + status);
-
-            // 再次停止
-            status = NativeBridge.stopEngine(engineHandle);
-            Log.i(TAG, "stopEngine status=" + status);
-
-
+        try {
+            engine = new RtcEngine();
+            Log.i(TAG, "Engine created");
+        } catch (IllegalStateException e) {
+            Log.e(TAG, "Failed to create engine", e);
+            finish();
+            return;
         }
+
+        int status;
+
+        // 第一次启动
+        status = engine.start();
+        Log.i(TAG, "start status=" + status);
+
+        // 重复启动
+        status = engine.start();
+        Log.i(TAG, "start again status=" + status);
+
+        // 第一次停止
+        status = engine.stop();
+        Log.i(TAG, "stop status=" + status);
+
+        // 重复停止
+        status = engine.stop();
+        Log.i(TAG, "stop again status=" + status);
+
+        // 重新启动
+        status = engine.start();
+        Log.i(TAG, "restart status=" + status);
+
+        // 再次停止
+        status = engine.stop();
+        Log.i(TAG, "stop status=" + status);
 
         messageView.setOnClickListener(view->finish());
 
@@ -65,15 +70,18 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
-        if (engineHandle != 0) {
-            int status = NativeBridge.destroyEngine(engineHandle);
-            Log.i(TAG, "destroyEngine handle=" + engineHandle + " status=" + status);
+        try {
+            if (engine != null) {
+                engine.close();
+                engine = null;
 
-            if (status == 0) {
-                engineHandle = 0;
+                Log.i(TAG, "Engine closed");
             }
+        } catch (IllegalStateException e) {
+            Log.e(TAG, "Failed to close engine", e);
+        } finally {
+            super.onDestroy();
         }
-        super.onDestroy();
     }
 
 }
