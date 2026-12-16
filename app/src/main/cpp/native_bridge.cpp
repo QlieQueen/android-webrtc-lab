@@ -46,10 +46,28 @@ Java_com_example_androidwebrtclab_NativeBridge_createEngine(JNIEnv*, jclass) {
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_example_androidwebrtclab_NativeBridge_startEngine(
-        JNIEnv*, jclass, jlong handle) {
-    if (handle <= 0) {
+        JNIEnv* env, jclass, jlong handle, jobject receiver) {
+    if (handle <= 0 || receiver == nullptr) {
         return RTC_E_ARGUMENT;
     }
+
+    // 获取 Java 回调对象所属的类
+    jclass clazz = env->GetObjectClass(receiver);
+    if (clazz == nullptr) {
+        return RTC_E_INTERNAL;
+    }
+
+    // 获取 Java 回调方法的标识符
+    jmethodID  method = env->GetMethodID(
+            clazz,                    // 去哪个类中查找
+            "onNativeStarted",  // 查找哪个方法
+            "()V");               // 方法的参数和返回值类型
+
+    if (method == nullptr) {
+        return RTC_E_INTERNAL;
+    }
+
+    int32_t status;
 
     try {
         std::lock_guard<std::mutex> lock(engine_table_mutex);
@@ -59,10 +77,22 @@ Java_com_example_androidwebrtclab_NativeBridge_startEngine(
             return RTC_E_STATE;
         }
 
-        return rtc_engine_start(it->second.get());
+        status = rtc_engine_start(it->second.get());
+
     } catch (...) {
         return RTC_E_INTERNAL;
     }
+
+    // 启动成功后，同步回调 Java
+    if (status == RTC_OK) {
+        env->CallVoidMethod(receiver, method);
+
+        if (env->ExceptionCheck()) {
+            return RTC_E_INTERNAL;
+        }
+    }
+
+    return status;
 }
 
 extern "C" JNIEXPORT jint JNICALL

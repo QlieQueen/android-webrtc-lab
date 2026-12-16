@@ -6,7 +6,7 @@ public class NativeBridge {
     }
     public static native String helloFromCpp();
     public static native long createEngine();
-    public static native int startEngine(long handle);
+    public static native int startEngine(long handle, RtcEngine receiver);
     public static native int stopEngine(long handle);
     public static native int destroyEngine(long handle);
 }
