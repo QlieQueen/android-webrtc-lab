@@ -5,12 +5,23 @@ import android.util.Log;
 public final class RtcEngine implements AutoCloseable {
     private static final String TAG = "RtcEngineLab";
     private long nativeHandle;
+    private RtcEngineListener listener;
     public RtcEngine() {
         nativeHandle = NativeBridge.createEngine();
 
         if (nativeHandle == 0) {
             throw  new IllegalStateException("Failed to create RTC engine");
         }
+    }
+
+    /**
+     * 注册 Engine 事件监听器
+     * 传入null表示取消注册
+     * 同一时间只保存一个监听器
+     */
+    public synchronized  void setListener(RtcEngineListener listener) {
+        requireHandle();
+        this.listener = listener;
     }
 
     private long requireHandle() {
@@ -26,7 +37,7 @@ public final class RtcEngine implements AutoCloseable {
     }
 
     public synchronized  int stop() {
-        return NativeBridge.stopEngine(requireHandle());
+        return NativeBridge.stopEngine(requireHandle(), this);
     }
 
     // 由JNI 在启动成功后同步调用
@@ -34,6 +45,21 @@ public final class RtcEngine implements AutoCloseable {
     private void onNativeStarted() {
         Log.i(TAG, "onNativeStarted thread="
                 + Thread.currentThread().getName());
+        RtcEngineListener currentListener = listener;
+
+        if (currentListener != null) {
+            currentListener.onStarted();
+        }
+    }
+
+    private void onNativeStopped() {
+        Log.i(TAG, "onNativeStopped thread="
+                + Thread.currentThread().getName());
+        RtcEngineListener currentListener = listener;
+
+        if (currentListener != null) {
+            currentListener.onStopped();
+        }
     }
 
     @Override
@@ -50,6 +76,7 @@ public final class RtcEngine implements AutoCloseable {
         }
 
         nativeHandle = 0;
+        listener = null;
     }
 
 }

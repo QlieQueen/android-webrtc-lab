@@ -41,6 +41,21 @@ class KotlinMainActivity : AppCompatActivity() {
             return
         }
 
+        // 创建 Engine 事件监听器
+        val listener = object : RtcEngineListener {
+            override fun onStarted() {
+                Log.i(TAG, "Kotlin onStarted thread=${Thread.currentThread().name}")
+            }
+
+            override fun onStopped() {
+                Log.i(TAG, "Kotlin onStopped thread=${Thread.currentThread().name}")
+            }
+        }
+
+        // 注册监听器
+        engine?.setListener(listener)
+
+        // 执行 Engine 启停实验
         runEngineChecks()
 
         messageView.setOnClickListener {
@@ -85,6 +100,9 @@ class KotlinMainActivity : AppCompatActivity() {
         // 重复停止
         status = currentEngine.stop()
         Log.i(TAG, "stop again status=$status")
+
+        currentEngine.setListener(null)
+        Log.i(TAG, "Listener removed")
 
         // 重新启动
         status = currentEngine.start()
