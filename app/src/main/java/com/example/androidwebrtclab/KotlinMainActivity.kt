@@ -29,8 +29,10 @@ class KotlinMainActivity : AppCompatActivity() {
         )
 
         val messageFromCpp = NativeBridge.helloFromCpp()
-
         messageView.text = messageFromCpp
+
+        val jniThreadInfo = NativeBridge.inspectJniThreads()
+        Log.i(TAG, "JNI thread info=$jniThreadInfo");
 
         try {
             engine = RtcEngine()
@@ -40,6 +42,20 @@ class KotlinMainActivity : AppCompatActivity() {
             finish()
             return
         }
+
+        val currentEngine = checkNotNull(engine)
+
+        val workerStatus = NativeBridge.inspectJniWorker(currentEngine)
+
+        Log.i(TAG, "worker task accepted status=$workerStatus")
+
+        val secondWorkerStatus =
+            NativeBridge.inspectJniWorker(currentEngine)
+
+        Log.i(
+            TAG,
+            "second worker task status=$secondWorkerStatus"
+        )
 
         // 创建 Engine 事件监听器
         val listener = object : RtcEngineListener {

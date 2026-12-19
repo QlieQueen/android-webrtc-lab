@@ -2,6 +2,8 @@ package com.example.androidwebrtclab;
 
 import android.util.Log;
 
+import java.lang.annotation.Native;
+
 public final class RtcEngine implements AutoCloseable {
     private static final String TAG = "RtcEngineLab";
     private long nativeHandle;
@@ -62,11 +64,27 @@ public final class RtcEngine implements AutoCloseable {
         }
     }
 
+    // 由C++ 工作线程回调
+    // 用于验证跨线程 JNI 调用
+    private synchronized  void onNativeWorkerCallback() {
+        if (nativeHandle == 0) {
+            Log.i(TAG, "onNativeWorkerCallback ignored: engine closed");
+            return;
+        }
+
+        Log.i(TAG, "onNativeWorkerCallback thread="
+                + Thread.currentThread().getName());
+    }
+
     @Override
     public synchronized void close() {
         if (nativeHandle == 0) {
             return;
         }
+
+        int cancelStatus = NativeBridge.cancelJniWorker();
+
+        Log.i(TAG, "cancel worker status=" + cancelStatus);
 
         int status = NativeBridge.destroyEngine(nativeHandle);
 

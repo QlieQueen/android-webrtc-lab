@@ -1,6 +1,9 @@
 #include <jni.h>
 #include <memory>
 #include <mutex>
+#include <thread>
+#include <chrono>
+#include <atomic>
 #include <limits>
 #include <utility>
 #include <unordered_map>
@@ -13,6 +16,8 @@ namespace {
     std::mutex engine_table_mutex;
     std::unordered_map<jlong, EngineOwner> engine_table;
     jlong last_engine_id = 0;
+    std::mutex worker_mutex;
+    std::shared_ptr<std::atomic_bool> active_worker_cancelled;
 } // namespace
 
 extern "C" JNIEXPORT jstring JNICALL
@@ -20,6 +25,245 @@ extern "C" JNIEXPORT jstring JNICALL
         const char* greeting = rtc_core_greeting();
         return env->NewStringUTF(greeting);
 };
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_example_androidwebrtclab_NativeBridge_inspectJniThreads(
+        JNIEnv* env,
+        jclass){
+    JavaVM* vm = nullptr;
+
+    const jint get_vm_status = env->GetJavaVM(&vm);
+
+    if (get_vm_status != JNI_OK || vm == nullptr) {
+        return env->NewStringUTF("GetJavaVM failed");
+    }
+
+    JNIEnv* main_env = nullptr;
+
+    const jint main_env_status = vm->GetEnv(
+            reinterpret_cast<void**>(&main_env),
+            JNI_VERSION_1_6);
+
+    if (main_env_status != JNI_OK || main_env != env) {
+        return env->NewStringUTF(
+                "main thread environment check failed");
+    }
+
+    jint worker_initial_status = JNI_ERR;
+    jint worker_attach_status = JNI_ERR;
+    jint worker_detach_status = JNI_ERR;
+    jint worker_jni_version = 0;
+
+    std::thread worker([
+            vm,
+            &worker_initial_status,
+            &worker_attach_status,
+            &worker_detach_status,
+            &worker_jni_version]() {
+        JNIEnv* worker_env = nullptr;
+
+        worker_initial_status = vm->GetEnv(
+                reinterpret_cast<void**>(&worker_env),
+                JNI_VERSION_1_6);
+
+        if (worker_initial_status != JNI_EDETACHED) {
+            return;
+        }
+
+        worker_attach_status = vm->AttachCurrentThread(
+                &worker_env,
+                nullptr);
+
+        if (worker_attach_status != JNI_OK || worker_env == nullptr) {
+            return;
+        }
+
+        worker_jni_version = worker_env->GetVersion();
+
+        worker_detach_status = vm->DetachCurrentThread();
+    });
+
+    worker.join();
+
+    if (worker_initial_status == JNI_EDETACHED &&
+        worker_attach_status == JNI_OK &&
+        worker_jni_version != 0 &&
+        worker_detach_status == JNI_OK) {
+        return env->NewStringUTF(
+                "main=attached, worker attach=ok, detach=ok");
+    }
+
+    if (worker_attach_status != JNI_OK) {
+        return env->NewStringUTF(
+                "worker AttachCurrentThread failed");
+    }
+
+    if (worker_detach_status != JNI_OK) {
+        return env->NewStringUTF(
+                "worker DetachCurrentThread failed");
+    }
+
+    return env->NewStringUTF(
+            "worker attach/detach check failed");
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_example_androidwebrtclab_NativeBridge_inspectJniWorker(
+        JNIEnv* env,
+        jclass,
+        jobject receiver) {
+    if (receiver == nullptr) {
+        return RTC_E_ARGUMENT;
+    }
+
+    JavaVM* vm = nullptr;
+
+    if (env->GetJavaVM(&vm) != JNI_OK || vm == nullptr) {
+        return RTC_E_INTERNAL;
+    }
+
+    // 将当前线程中的局部引用转化成全局引用
+    jobject  global_receiver = env->NewGlobalRef(receiver);
+
+    if (global_receiver == nullptr) {
+        return RTC_E_INTERNAL;
+    }
+
+    // 在当前线程查找 Java 回调方法
+    jclass receiver_class = env->GetObjectClass(receiver);
+
+    if (receiver_class == nullptr) {
+        env->DeleteGlobalRef(global_receiver);
+        return RTC_E_INTERNAL;
+    }
+
+    jmethodID callback_method = env->GetMethodID(
+            receiver_class,
+            "onNativeWorkerCallback",
+            "()V");
+
+    env->DeleteLocalRef(receiver_class);
+
+    if (callback_method == nullptr || env->ExceptionCheck()) {
+        env->ExceptionClear();
+        env->DeleteGlobalRef(global_receiver);
+        return RTC_E_INTERNAL;
+    }
+
+    auto cancellation =
+            std::make_shared<std::atomic_bool>(false);
+    {
+        std::lock_guard<std::mutex> lock(worker_mutex);
+
+        if (active_worker_cancelled != nullptr) {
+            env->DeleteGlobalRef(global_receiver);
+            return RTC_E_STATE;
+        }
+
+        active_worker_cancelled = cancellation;
+    }
+
+    try {
+        std::thread worker([
+                vm,
+                global_receiver,
+                callback_method,
+                cancellation]() {
+            JNIEnv* worker_env = nullptr;
+
+            const jint initial_status = vm->GetEnv(
+                    reinterpret_cast<void**>(&worker_env),
+                    JNI_VERSION_1_6);
+
+            if (initial_status != JNI_EDETACHED) {
+                std::lock_guard<std::mutex> lock(worker_mutex);
+
+                if (active_worker_cancelled == cancellation) {
+                    active_worker_cancelled.reset();
+                }
+
+                return;
+            }
+
+            const jint attach_status = vm->AttachCurrentThread(
+                    &worker_env,
+                    nullptr);
+
+            if (attach_status != JNI_OK ||
+                worker_env == nullptr) {
+                std::lock_guard<std::mutex> lock(worker_mutex);
+
+                if (active_worker_cancelled == cancellation) {
+                    active_worker_cancelled.reset();
+                }
+
+                return;
+            }
+
+            for (int step = 0; step < 30; ++step) {
+                if (cancellation->load()) {
+                    break;
+                }
+
+                std::this_thread::sleep_for(
+                        std::chrono::milliseconds(100));
+
+            }
+
+            if (!cancellation->load()) {
+                worker_env->CallVoidMethod(
+                        global_receiver,
+                        callback_method);
+
+                if (worker_env->ExceptionCheck()) {
+                    worker_env->ExceptionClear();
+                }
+            }
+
+            worker_env->DeleteGlobalRef(global_receiver);
+
+            vm->DetachCurrentThread();
+
+            {
+                std::lock_guard<std::mutex> lock(worker_mutex);
+
+                if (active_worker_cancelled == cancellation) {
+                    active_worker_cancelled.reset();
+                }
+            }
+        });
+
+        worker.detach();
+    } catch (...) {
+        {
+            std::lock_guard<std::mutex> lock(worker_mutex);
+
+            if (active_worker_cancelled == cancellation) {
+                active_worker_cancelled.reset();
+            }
+
+            env->DeleteGlobalRef(global_receiver);
+            return RTC_E_INTERNAL;
+        }
+    }
+
+    return RTC_OK;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_example_androidwebrtclab_NativeBridge_cancelJniWorker(
+        JNIEnv*,
+        jclass) {
+    std::lock_guard<std::mutex> lock(worker_mutex);
+
+    if (active_worker_cancelled == nullptr) {
+        return RTC_E_STATE;
+    }
+
+    active_worker_cancelled->store(true);
+
+    return RTC_OK;
+}
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_example_androidwebrtclab_NativeBridge_createEngine(JNIEnv*, jclass) {
