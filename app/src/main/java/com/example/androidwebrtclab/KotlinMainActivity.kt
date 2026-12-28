@@ -45,18 +45,6 @@ class KotlinMainActivity : AppCompatActivity() {
 
         val currentEngine = checkNotNull(engine)
 
-        val workerStatus = NativeBridge.inspectJniWorker(currentEngine)
-
-        Log.i(TAG, "worker task accepted status=$workerStatus")
-
-        val secondWorkerStatus =
-            NativeBridge.inspectJniWorker(currentEngine)
-
-        Log.i(
-            TAG,
-            "second worker task status=$secondWorkerStatus"
-        )
-
         // 创建 Engine 事件监听器
         val listener = object : RtcEngineListener {
             override fun onStarted() {
@@ -101,32 +89,19 @@ class KotlinMainActivity : AppCompatActivity() {
     private fun runEngineChecks() {
         val currentEngine = engine ?: return
 
-        // 第一次启动
+        // 1.异步入队：start / stop 返回 0 表示已入队，事件稍后在 C++ worker 线程回调
         var status = currentEngine.start()
-        Log.i(TAG, "start status=$status")
+        Log.i(TAG, "engine1 start queued=$status")
 
-        // 重复启动
-        status = currentEngine.start()
-        Log.i(TAG, "start again status=$status")
-
-        // 第一次停止
         status = currentEngine.stop()
-        Log.i(TAG, "stop status=$status")
+        Log.i(TAG, "engine1 stop queued=$status")
 
-        // 重复停止
-        status = currentEngine.stop()
-        Log.i(TAG, "stop again status=$status")
-
-        currentEngine.setListener(null)
-        Log.i(TAG, "Listener removed")
-
-        // 重新启动
-        status = currentEngine.start()
-        Log.i(TAG, "restart status=$status")
-
-        // 再次停止
-        status = currentEngine.stop()
-        Log.i(TAG, "stop status=$status")
+        // 2.验证第二个 Engine 独立拥有自己的 core 工作线程，且可确定性关闭
+        val engine2 = RtcEngine()
+        Log.i(TAG, "Engine2 created")
+        Log.i(TAG, "engine2 start queued=${engine2.start()}")
+        engine2.close()
+        Log.i(TAG, "Engine2 closed")
     }
 
     override fun onDestroy() {

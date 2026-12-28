@@ -7,9 +7,9 @@ import java.lang.annotation.Native;
 public final class RtcEngine implements AutoCloseable {
     private static final String TAG = "RtcEngineLab";
     private long nativeHandle;
-    private RtcEngineListener listener;
+    private volatile RtcEngineListener listener;
     public RtcEngine() {
-        nativeHandle = NativeBridge.createEngine();
+        nativeHandle = NativeBridge.createEngine(this);
 
         if (nativeHandle == 0) {
             throw  new IllegalStateException("Failed to create RTC engine");
@@ -35,14 +35,13 @@ public final class RtcEngine implements AutoCloseable {
     }
 
     public synchronized int start() {
-        return NativeBridge.startEngine(requireHandle(), this);
+        return NativeBridge.startEngine(requireHandle());
     }
 
     public synchronized  int stop() {
-        return NativeBridge.stopEngine(requireHandle(), this);
+        return NativeBridge.stopEngine(requireHandle());
     }
 
-    // 由JNI 在启动成功后同步调用
     // 运行在调用start()的线程上，仅在本次调用期间使用。
     private void onNativeStarted() {
         Log.i(TAG, "onNativeStarted thread="
@@ -64,27 +63,11 @@ public final class RtcEngine implements AutoCloseable {
         }
     }
 
-    // 由C++ 工作线程回调
-    // 用于验证跨线程 JNI 调用
-    private synchronized  void onNativeWorkerCallback() {
-        if (nativeHandle == 0) {
-            Log.i(TAG, "onNativeWorkerCallback ignored: engine closed");
-            return;
-        }
-
-        Log.i(TAG, "onNativeWorkerCallback thread="
-                + Thread.currentThread().getName());
-    }
-
     @Override
     public synchronized void close() {
         if (nativeHandle == 0) {
             return;
         }
-
-        int cancelStatus = NativeBridge.cancelJniWorker();
-
-        Log.i(TAG, "cancel worker status=" + cancelStatus);
 
         int status = NativeBridge.destroyEngine(nativeHandle);
 

@@ -5,13 +5,21 @@
 #ifndef ANDROIDWEBRTCLAB_RTC_CORE_H
 #define ANDROIDWEBRTCLAB_RTC_CORE_H
 
+#include <stddef.h>
 #include <stdint.h>
+
+#if defined(_WIN32)
+#define RTC_API __declspec(dllexport)
+#else
+#define RTC_API __attribute__((visibility("default")))
+#endif
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
     // 返回核心库持有的只读字符串，在库加载期间有效
-    const char* rtc_core_greeting(void);
+    RTC_API const char* rtc_core_greeting(void);
 
     typedef struct rtc_engine rtc_engine;
 
@@ -22,19 +30,32 @@ extern "C" {
         RTC_E_INTERNAL = -3
     };
 
-    // 成功返回0，并将新建的engine句柄写入*out_engine。
-    // 失败返回负数。若out_engine 有效，则将*out_engine置空。
-    int32_t rtc_engine_create(rtc_engine** out_engine);
+    enum {
+        RTC_EVENT_STARTED = 1,
+        RTC_EVENT_STOPPED = 2,
+        RTC_EVENT_DATA = 3
+    };
 
-    // 将 stopped 状态的 Engine 切换为 running
-    int32_t rtc_engine_start(rtc_engine* engine);
+    /* 所有事件都在 engine 自己的工作线程上到达。
+    * data 为借用指针，仅在回调返回前有效，如需异步保存必须拷贝。
+    * 回调必须快速返回，且不能在回调内部调用 rtc_engine_destroy 销毁自身。
+    * destroy 会 join 工作线程；destroy 返回后不会再有任何事件回调。
+    * start/send/stop 返回 RTC_OK 表示命令已入队，不代表异步事件已完成。 */
+    typedef void(*rtc_event_fn) (
+            void* user,
+            int32_t event,
+            const uint8_t* data,
+            size_t size);
 
-    // 将 running 状态的 Engine 切换为 stopped
-    int32_t rtc_engine_stop(rtc_engine* engine);
+    RTC_API int32_t rtc_engine_create(
+            rtc_event_fn callback,
+            void* user,
+            rtc_engine** out_engine);
 
-    // 释放由create创建的Engine，成功返回0
-    // 每个有效句柄只销毁一次，销毁后所有只想它的句柄副本都失效
-    int32_t rtc_engine_destroy(rtc_engine* engine);
+    RTC_API int32_t rtc_engine_start(rtc_engine* engine);
+    RTC_API int32_t rtc_engine_send(rtc_engine* engine, const uint8_t* data, size_t size);
+    RTC_API int32_t rtc_engine_stop(rtc_engine* engine);
+    RTC_API int32_t rtc_engine_destroy(rtc_engine* engine);
 
 #ifdef __cplusplus
 }

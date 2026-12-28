@@ -7,3 +7,4 @@ add_library(rtc_jni SHARED
 )
 
 target_compile_features(rtc_jni PRIVATE cxx_std_17)
+target_link_libraries(rtc_jni PRIVATE log)
