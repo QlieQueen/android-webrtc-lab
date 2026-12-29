@@ -8,6 +8,7 @@ public class NativeBridge {
     public static native String inspectJniThreads();
     public static native long createEngine(RtcEngine receiver);
     public static native int startEngine(long handle);
+    public static native int sendData(long handle, byte[] data);
     public static native int stopEngine(long handle);
     public static native int destroyEngine(long handle);
 }

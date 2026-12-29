@@ -2,11 +2,15 @@ package com.example.androidwebrtclab;
 
 import android.util.Log;
 
-import java.lang.annotation.Native;
+import java.util.Arrays;
 
 public final class RtcEngine implements AutoCloseable {
     private static final String TAG = "RtcEngineLab";
     private long nativeHandle;
+    public static final int EVENT_STARTED = 1;
+    public static final int EVENT_STOPPED = 2;
+    public static final int EVENT_DATA = 3;
+
     private volatile RtcEngineListener listener;
     public RtcEngine() {
         nativeHandle = NativeBridge.createEngine(this);
@@ -38,28 +42,34 @@ public final class RtcEngine implements AutoCloseable {
         return NativeBridge.startEngine(requireHandle());
     }
 
+    public synchronized  int send(byte[] data) {
+        if (data == null) {
+            throw new IllegalArgumentException("data is null");
+        }
+        return NativeBridge.sendData(requireHandle(), data);
+    }
+
     public synchronized  int stop() {
         return NativeBridge.stopEngine(requireHandle());
     }
 
-    // 运行在调用start()的线程上，仅在本次调用期间使用。
-    private void onNativeStarted() {
-        Log.i(TAG, "onNativeStarted thread="
-                + Thread.currentThread().getName());
-        RtcEngineListener currentListener = listener;
+    // 由 rtc_core 工作线程经 JNI 异步回调，签名：(I[B)V
+    private void onNativeEvent(int event, byte[] data) {
+        Log.i(TAG, "onNativeEvent event=" + event
+            + " data=" + Arrays.toString(data)
+            + " thread=" + Thread.currentThread().getName());
 
-        if (currentListener != null) {
-            currentListener.onStarted();
+        RtcEngineListener currentListener = listener;
+        if (currentListener == null) {
+            return;
         }
-    }
 
-    private void onNativeStopped() {
-        Log.i(TAG, "onNativeStopped thread="
-                + Thread.currentThread().getName());
-        RtcEngineListener currentListener = listener;
-
-        if (currentListener != null) {
+        if (event == EVENT_STARTED) {
+            currentListener.onStarted();
+        } else if (event == EVENT_STOPPED) {
             currentListener.onStopped();
+        } else if (event == EVENT_DATA) {
+            currentListener.onData(data);
         }
     }
 

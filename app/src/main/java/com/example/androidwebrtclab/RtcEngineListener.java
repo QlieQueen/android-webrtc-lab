@@ -12,4 +12,5 @@ public interface RtcEngineListener {
      *  仅在监听器注册期间接收到通知
      */
      void onStopped();
+     void onData(byte[] data);
 }

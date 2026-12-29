@@ -43,8 +43,6 @@ class KotlinMainActivity : AppCompatActivity() {
             return
         }
 
-        val currentEngine = checkNotNull(engine)
-
         // 创建 Engine 事件监听器
         val listener = object : RtcEngineListener {
             override fun onStarted() {
@@ -53,6 +51,14 @@ class KotlinMainActivity : AppCompatActivity() {
 
             override fun onStopped() {
                 Log.i(TAG, "Kotlin onStopped thread=${Thread.currentThread().name}")
+            }
+
+            override fun onData(data: ByteArray) {
+                val hex = data.joinToString(" ") { "%02X".format(it) }
+                Log.i(
+                    TAG,
+                    "Kotlin onData signed=${data.contentToString()} hex=[$hex] thread=${Thread.currentThread().name}"
+                )
             }
         }
 
@@ -90,11 +96,13 @@ class KotlinMainActivity : AppCompatActivity() {
         val currentEngine = engine ?: return
 
         // 1.异步入队：start / stop 返回 0 表示已入队，事件稍后在 C++ worker 线程回调
-        var status = currentEngine.start()
-        Log.i(TAG, "engine1 start queued=$status")
+        Log.i(TAG, "engine1 start queued=${currentEngine.start()}")
 
-        status = currentEngine.stop()
-        Log.i(TAG, "engine1 stop queued=$status")
+        val payload = byteArrayOf(0, 0xFF.toByte(), 1, 0x80.toByte())
+        Log.i(TAG, "engine1 send queued=${currentEngine.send(payload)}")
+        Log.i(TAG, "engine1 send empty queued=${currentEngine.send(byteArrayOf())}")
+
+        Log.i(TAG, "engine1 stop queued=${currentEngine.stop()}")
 
         // 2.验证第二个 Engine 独立拥有自己的 core 工作线程，且可确定性关闭
         val engine2 = RtcEngine()
