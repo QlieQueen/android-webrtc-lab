@@ -3,19 +3,37 @@ package com.example.androidwebrtclab;
 import android.util.Log;
 
 import java.util.Arrays;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 
+/**
+ * 所有 RtcEngineListener 回调都运行在独立的 Java 单线程（rtc-callback)上。
+ * 页面更新 UI 时必须切回Android 主线程
+ * close() 会同步等待 C++ 工作线程退出，并阻止队列中尚未执行的事件继续派发
+ */
 public final class RtcEngine implements AutoCloseable {
     private static final String TAG = "RtcEngineLab";
-    private long nativeHandle;
+
     public static final int EVENT_STARTED = 1;
     public static final int EVENT_STOPPED = 2;
     public static final int EVENT_DATA = 3;
+    private final ExecutorService callbacks = Executors.newSingleThreadExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "rtc-callback");
+        thread.setDaemon(true);
+        return thread;
+    });
 
+    private long nativeHandle;
+    private volatile boolean closed;
     private volatile RtcEngineListener listener;
+
     public RtcEngine() {
         nativeHandle = NativeBridge.createEngine(this);
 
         if (nativeHandle == 0) {
+            closed = true;
+            callbacks.shutdownNow();
             throw  new IllegalStateException("Failed to create RTC engine");
         }
     }
@@ -31,7 +49,7 @@ public final class RtcEngine implements AutoCloseable {
     }
 
     private long requireHandle() {
-        if (nativeHandle == 0) {
+        if (closed || nativeHandle == 0) {
             throw new IllegalStateException("RTC engine is closed");
         }
 
@@ -49,45 +67,68 @@ public final class RtcEngine implements AutoCloseable {
         return NativeBridge.sendData(requireHandle(), data);
     }
 
-    public synchronized  int stop() {
+    public synchronized int stop() {
         return NativeBridge.stopEngine(requireHandle());
     }
 
     // 由 rtc_core 工作线程经 JNI 异步回调，签名：(I[B)V
+    // 只负责转发入队，绝不在此线程执行业务回调代码
     private void onNativeEvent(int event, byte[] data) {
         Log.i(TAG, "onNativeEvent event=" + event
             + " data=" + Arrays.toString(data)
             + " thread=" + Thread.currentThread().getName());
 
-        RtcEngineListener currentListener = listener;
-        if (currentListener == null) {
+        if (closed) {
             return;
         }
 
-        if (event == EVENT_STARTED) {
-            currentListener.onStarted();
-        } else if (event == EVENT_STOPPED) {
-            currentListener.onStopped();
-        } else if (event == EVENT_DATA) {
-            currentListener.onData(data);
+        try {
+            callbacks.execute(() -> {
+                if (closed) {
+                    return;
+                }
+                RtcEngineListener currentListener = listener;
+                if (currentListener == null) {
+                    return;
+                }
+
+                if (event == EVENT_STARTED) {
+                    currentListener.onStarted();
+                } else if (event == EVENT_STOPPED) {
+                    currentListener.onStopped();
+                } else if (event == EVENT_DATA) {
+                    currentListener.onData(data);
+                }
+            });
+
+        } catch (RejectedExecutionException ignored) {
+            // close() 可能在判断 closed 之后刚好调用了 callbacks.shutdownNow()
         }
     }
 
     @Override
     public synchronized void close() {
-        if (nativeHandle == 0) {
+        if (closed) {
             return;
         }
+        closed = true;
 
-        int status = NativeBridge.destroyEngine(nativeHandle);
+        long handleToDestroy = nativeHandle;
+        nativeHandle = 0;
+        listener = null;
+
+        int status = 0;
+        try {
+            if (handleToDestroy != 0) {
+                status = NativeBridge.destroyEngine(handleToDestroy);
+            }
+        } finally {
+            callbacks.shutdownNow();
+        }
 
         if (status != 0) {
             throw new IllegalStateException(
                     "Failed to destroy RTC engine, status=" + status);
         }
-
-        nativeHandle = 0;
-        listener = null;
     }
-
 }
