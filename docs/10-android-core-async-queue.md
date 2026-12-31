@@ -276,9 +276,24 @@ target_link_libraries(rtc_jni PRIVATE log)
 
 ## 六、复习检查
 
-1. 为什么说从这节课起，`start()` 返回 `0` 不再等价于“Engine 已经启动完成”？
-2. `Entry::~Entry()` 中，为什么必须先 `rtc_engine_destroy(core)` 再 `DeleteGlobalRef(receiver)`？
-3. 为什么实测 Logcat 中同一个 TID `18679` 会先后打印 `Thread-3` 和 `Thread-4`？
-4. 既然 `rtc_core::Run()` 已经在回调前释放了 `mutex`，为什么依然禁止在 C 回调栈上直接调用 `rtc_engine_destroy()`？
+1. **为什么说从这节课起，`start()` 返回 `0` 不再等价于“Engine 已经启动完成”？**
+   - 在 [rtc_core.cpp](../app/src/main/cpp/core/rtc_core.cpp) 中，`rtc_engine_start()` 调用 `Enqueue()` 把 `RTC_EVENT_STARTED` 写入 `commands` 队列并 `notify_one()` 后就立刻返回 `RTC_OK (0)`。
+   - 此时 `worker` 线程可能尚未被唤醒或调度，真正的启动事件要等 `Run()` 取出命令并触发 `callback`（`RTC_EVENT_STARTED`）才算发生。
+   - 因此返回值 `0` 的语义从“同步执行完成”变为**“命令已成功入队（queued）”**；连续调用 `start()` 和 `stop()` 都会返回 `0`，不会像同步状态机那样因状态冲突返回 `-2`。
+
+2. **`Entry::~Entry()` 中，为什么必须先 `rtc_engine_destroy(core)` 再 `DeleteGlobalRef(receiver)`？**
+   - 在 [native_bridge.cpp](../app/src/main/cpp/native_bridge.cpp) 中，`rtc_engine_destroy(core)` 会设置 `closing = true`、唤醒工作线程并同步 `worker.join()`，直到 C++ 工作线程彻底退出后才返回，从而保证此后绝不会再触发 `OnCoreEvent`。
+   - 如果顺序颠倒，先删除了全局引用 `receiver`，而工作线程在退出前又触发了一次 `OnCoreEvent` 去调用 `env->CallVoidMethod(entry->receiver, ...)`，就会访问已失效的 JNI 全局引用，直接导致 JNI/ART 崩溃。
+
+3. **为什么实测 Logcat 中同一个 TID `18679` 会先后打印 `Thread-3` 和 `Thread-4`？**
+   - `18679` 是操作系统线程 ID（TID），说明 `engine1` 自始至终只有同一条 C++ 工作线程。
+   - `OnCoreEvent` 通过局部 `ThreadEnv`（[native_bridge.cpp](../app/src/main/cpp/native_bridge.cpp)）按需执行“Attach → 回调 → Detach”。每次 `AttachCurrentThread` 时，JVM 都会为这条原生线程新建一个 Java `Thread` 包装对象并分配递增名称（先 `Thread-3`，Detach 释放后下次变为 `Thread-4`）。
+   - 工程取舍：低频控制事件按需 Attach/Detach 干净安全；高频媒体回调（如 60fps 帧回调）则应避免每帧重复 Attach/Detach，通常在工作线程入口 Attach 一次、退出前 Detach 一次。
+
+4. **既然 `rtc_core::Run()` 已经在回调前释放了 `mutex`，为什么依然禁止在 C 回调栈上直接调用 `rtc_engine_destroy()`？**
+   - 锁外回调只避免了**同一把 `mutex` 的重入死锁**（因此在回调里调 `start()` / `send()` / `stop()` 是安全的），但改变不了“当前执行栈就是 `worker` 线程自身”这一事实。
+   - 若在回调栈上调用 `rtc_engine_destroy()`：
+     1. 线程无法 `join()` 自己，否则必然死锁（或抛出 `resource_deadlock_would_occur`）；
+     2. 虽然 [rtc_core.cpp](../app/src/main/cpp/core/rtc_core.cpp) 做了 `engine->worker.get_id() == std::this_thread::get_id()` 检查并返回 `RTC_E_STATE (-2)`，但 `Entry::~Entry()` 无法中止析构，仍会删除 `GlobalRef` 并释放 `Entry`，而底层 `rtc_engine` 线程仍在运行，下一轮回调就会触发 **Use-After-Free**。
 
 下一课（第十一课）我们将继续完善实验 A 的 JNI 层：引入 `JNI_OnLoad` 全局保存 `JavaVM*` 与 **`RegisterNatives` 动态注册**，并接通 `rtc_engine_send` 的 `byte[]` 二进制数据收发闭环。

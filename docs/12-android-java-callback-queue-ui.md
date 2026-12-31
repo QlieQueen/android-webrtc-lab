@@ -214,9 +214,23 @@ private fun appendLog(text: String) {
 
 ## 五、复习检查
 
-1. 如果 `RtcEngine.onNativeEvent()` 加上 `synchronized`，在什么场景下会立刻和 `close()` 产生死锁？
-2. 为什么按钮 2 在 `onData` 回调里直接调 `close()` 不再触发第十课所说的自 `join` 错误？
-3. 为什么 `RtcEngine.close()` 不能调用 `callbacks.awaitTermination()` 等待 Java 回调线程结束？
-4. 为什么 `KotlinMainActivity` 在监听器回调里不能直接调用 `logText.append(...)`，而必须经过 `runOnUiThread`？
+1. **如果 `RtcEngine.onNativeEvent()` 加上 `synchronized`，在什么场景下会立刻和 `close()` 产生死锁？**
+   - 当主线程（或其他外部线程）调用 `synchronized close()` 与 C++ 工作线程在途触发 `onNativeEvent()` 并发发生时，会立刻产生**对象锁 + `join()` 反转死锁**：
+     1. 外部线程持有 `RtcEngine` 的 `this` 监视器锁进入 `NativeBridge.destroyEngine()`，阻塞在 C++ 层的 `worker.join()`（期间不会释放 `this` 锁）；
+     2. C++ 工作线程刚好在退出前回调 `RtcEngine.onNativeEvent()`，尝试获取同一把 `this` 锁；
+     3. 两条线程互相等待对方释放条件，永久卡死。
+   - 因此 [RtcEngine.java](../app/src/main/java/com/example/androidwebrtclab/RtcEngine.java) 中 `onNativeEvent()` 绝不能加 `synchronized`，仅靠 `volatile boolean closed` 与捕获 `RejectedExecutionException` 处理关闭竞态。
+
+2. **为什么按钮 2 在 `onData` 回调里直接调 `close()` 不再触发第十课所说的自 `join` 错误？**
+   - 因为执行线程已经彻底解耦：C++ 工作线程（如 `18461`）在 `onNativeEvent()` 里只负责把任务提交给 `callbacks` 队列便立刻返回；业务监听器 `onData()` 运行在独立的 Java 单线程 `rtc-callback`（如 `18462`）上。
+   - 在 `onData()` 中调用 `tempEngine.close()` 时，是 Java 线程 `18462` 去 `join()` C++ 工作线程 `18461`——两条完全不同的 OS 线程，不会触发 `rtc_engine_destroy` 的同线程自毁检查，也能正常等待核心线程退出并借助 `closed = true` 拦截后续已入队的 `onStopped`。
+
+3. **为什么 `RtcEngine.close()` 不能调用 `callbacks.awaitTermination()` 等待 Java 回调线程结束？**
+   - 这会导致**Java 侧的自等待死锁**：一旦业务方在 `rtc-callback` 线程内部（如按钮 2 的 `onData()` 回调里）调用 `engine.close()`，若 `close()` 执行 `callbacks.awaitTermination(...)`，就会变成 `rtc-callback` 线程阻塞等待自己退出，必然卡死到超时。
+   - 因此 [RtcEngine.java](../app/src/main/java/com/example/androidwebrtclab/RtcEngine.java) 的 `close()` 只保证同步 `join()` C++ 核心线程、置 `closed = true` 并调用 `callbacks.shutdownNow()` 清空待执行队列，而不阻塞等待已在运行中的 Java listener 返回。
+
+4. **为什么 `KotlinMainActivity` 在监听器回调里不能直接调用 `logText.append(...)`，而必须经过 `runOnUiThread`？**
+   - Android 的 View 树不是线程安全的，`ViewRootImpl.checkThread()` 强制要求只有创建视图的原始线程（Android 主线程 `main`）才能修改 UI 控件。
+   - `RtcEngineListener` 的回调运行在后台线程 `rtc-callback` 上，直接调用 `logText.append(...)` 会抛出 `CalledFromWrongThreadException` 导致崩溃；通过 [KotlinMainActivity.kt](../app/src/main/java/com/example/androidwebrtclab/KotlinMainActivity.kt) 的 `appendLog()` 使用 `runOnUiThread` 切回主线程（并检查 `isDestroyed`）才能安全更新界面。
 
 至此，实验 A 的代码逻辑已经全部打通。下一课（第十三课）将完成实验 A 的工程化收官：在 CMake 中拆分 `librtc_core.so` 与 `librtc_jni.so`（`CXX_VISIBILITY_PRESET hidden` + `c++_shared`），抽离独立的 `:sdk` 模块打 **Release AAR**，验证 **R8 混淆规则** 与 **16 KB 页对齐**，并补充 `DirectByteBuffer` 大块内存传递边界。

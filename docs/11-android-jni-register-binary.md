@@ -213,9 +213,22 @@ C++ 的 `uint8_t` 是无符号 8 位整数（`0 ～ 255`），而 Java 的 `byte
 
 ## 五、复习检查
 
-1. 如果把 `kNativeMethods` 里 `sendData` 的签名误写成 `"(J[B)V"`，程序会在哪一步失败，和静态 `Java_...` 命名相比报错时机有什么不同？
-2. 为什么 `SendData` 优先用 `GetByteArrayRegion` 而不是 `GetByteArrayElements`？
-3. 为什么多实例调试时，即使 `OnCoreEvent` 没打 `handle`，也能从实测 Logcat 确定 `5144-5182` 属于 `engine2`？
-4. 如果 `OnCoreEvent` 忘记调用 `DeleteLocalRef(payload)`，在长时间高频回调场景下可能出现什么问题？
+1. **如果把 `kNativeMethods` 里 `sendData` 的签名误写成 `"(J[B)V"`，程序会在哪一步失败，和静态 `Java_...` 命名相比报错时机有什么不同？**
+   - 会在 [NativeBridge.java](../app/src/main/java/com/example/androidwebrtclab/NativeBridge.java) 执行 `System.loadLibrary("rtc_jni")` 加载 `.so`、进入 `JNI_OnLoad()` 调用 `env->RegisterNatives(...)` 时**立刻失败**（抛出 `NoSuchMethodError` / `UnsatisfiedLinkError`，`JNI_OnLoad` 返回 `JNI_ERR`），属于 **Fail-Fast（启动即暴露）**。
+   - 对比静态 `Java_...` 命名：加载 `.so` 时不校验方法签名，直到运行期第一次真正调用 `NativeBridge.sendData(...)` 时才按命名查找符号并报错；若该路径较冷门，缺陷可能拖到上线后才暴露。
+
+2. **为什么 `SendData` 优先用 `GetByteArrayRegion` 而不是 `GetByteArrayElements`？**
+   - 在 [native_bridge.cpp](../app/src/main/cpp/native_bridge.cpp) 中，`GetByteArrayRegion` 直接把 Java `byte[]` 拷贝进局部 `std::vector<uint8_t>`，**无需配对调用 `ReleaseByteArrayElements`**（杜绝异常或提前 `return` 导致的泄漏），也不会在 GC 堆上钉住（pin）Java 数组影响垃圾回收。
+   - 且后续 `rtc_engine_send()` 本身就需要把字节拷贝进跨线程命令队列，直接拷贝语义更清晰安全（只有在超大零拷贝媒体帧等场景下才会考虑 `DirectByteBuffer`）。
+
+3. **为什么多实例调试时，即使 `OnCoreEvent` 没打 `handle`，也能从实测 Logcat 确定 `5144-5182` 属于 `engine2`？**
+   - 从实测日志有三条互相印证的证据：
+     1. **出现时机**：`engine1` 创建并入队后先活跃的是 `5144-5181`；`Engine2 created` 与 `engine2 start` 之后才出现新的工作线程 `5144-5182`；
+     2. **事件序列**：`5144-5181` 完整执行了 `engine1` 的 4 条命令（`event=1 → event=3(4B) → event=3(0B) → event=2`），而 `5144-5182` 只收到 1 条 `event=1`（对应 `engine2` 只调用了 `start()`）；
+     3. **监听器与销毁同步**：`5144-5182` 打印了 `onNativeEvent` 却没有打印 `Kotlin onStarted`（代码未给 `engine2` 注册 listener），并且主线程在 `29.272` 进入 `destroyEngine handle=2 joining core worker` 后，一直等到 `29.274` `5144-5182` 执行完回调退出，才在 `29.275` 打印 `destroyEngine handle=2 finished`。
+
+4. **如果 `OnCoreEvent` 忘记调用 `DeleteLocalRef(payload)`，在长时间高频回调场景下可能出现什么问题？**
+   - 会引发 **JNI 局部引用表溢出（Local Reference Table Overflow）** 导致进程崩溃，同时拖住 `jbyteArray` 无法及时被 GC 回收造成内存泄漏。
+   - 原因：普通 Java 调 Native 方法返回时 JVM 会自动清理该帧的局部引用；但在 C++ 原生线程主动 Attach 回调 Java 的路径上，若线程长期保持 Attach（例如后续高频回调改为常驻 Attach）或单次回调循环中反复创建对象，不主动 `DeleteLocalRef` 会导致局部引用持续堆积直至撑爆上限。
 
 目前 `Kotlin onStarted` / `onData` / `onStopped` 仍然直接跑在 `rtc_core` 的 C++ 工作线程上，既不能直接更新 Android 页面控件，也不能在回调里安全调用 `engine.close()`。下一课（第十二课）我们将在 Java `RtcEngine` 中加入**专用单线程 `ExecutorService` 事件队列**解耦原生回调栈，并把页面升级为带按钮与实时日志区的可交互调试页。
