@@ -24,3 +24,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "AndroidWebRtcLab"
 include(":app")
+include(":sdk")

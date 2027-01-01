@@ -261,6 +261,38 @@ namespace {
         }
     }
 
+    jint SendDirectBuffer(
+            JNIEnv* env,
+            jclass,
+            jlong handle,
+            jobject buffer,
+            jint offset,
+            jint size) {
+        if (handle <= 0 || buffer == nullptr || offset < 0 || size < 0) {
+            return RTC_E_ARGUMENT;
+        }
+
+        try {
+            auto entry = FindEntry(handle);
+            if (!entry) {
+                return RTC_E_STATE;
+            }
+
+            void* base = env->GetDirectBufferAddress(buffer);
+            const jlong capacity = env->GetDirectBufferCapacity(buffer);
+            if (base == nullptr || capacity < 0 ||
+                static_cast<jlong>(offset) > capacity ||
+                static_cast<jlong>(size) > capacity - static_cast<jlong>(offset)) {
+                return RTC_E_ARGUMENT;
+            }
+
+            const auto* data = static_cast<const uint8_t*>(base) + offset;
+            return rtc_engine_send(entry->core, data, static_cast<size_t>(size));
+        } catch (...) {
+            return RTC_E_INTERNAL;
+        }
+    }
+
     jint StopEngine(JNIEnv* env, jclass, jlong handle) {
         if (handle <= 0) {
             return RTC_E_ARGUMENT;
@@ -320,6 +352,9 @@ namespace {
              reinterpret_cast<void*>(StopEngine)},
             {const_cast<char*>("destroyEngine"), const_cast<char*>("(J)I"),
              reinterpret_cast<void*>(DestroyEngine)},
+            {const_cast<char*>("sendDirectBuffer"), const_cast<char*>("(JLjava/nio/ByteBuffer;II)I"),
+             reinterpret_cast<void*>(SendDirectBuffer),
+            }
     };
 
 } // namespace

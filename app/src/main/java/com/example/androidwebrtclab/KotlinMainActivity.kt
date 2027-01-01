@@ -10,6 +10,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import java.nio.ByteBuffer
 
 private const val TAG = "RtcEngineLab"
 
@@ -101,6 +102,16 @@ class KotlinMainActivity : AppCompatActivity() {
             val payload = byteArrayOf(0, 0xFF.toByte(), 1, 0x80.toByte())
             appendLog("send queued${newEngine.send(payload)}")
             appendLog("send empty queued=${newEngine.send(byteArrayOf())}")
+            val direct = ByteBuffer.allocateDirect(6).apply {
+                put(0x11.toByte())
+                put(0xDE.toByte())
+                put(0xAD.toByte())
+                put(0xBE.toByte())
+                put(0xEF.toByte())
+                put(0x22.toByte())
+            }
+            appendLog("sendDirect(offset=1,size=4) queued=${newEngine.sendDirect(direct, 1, 4)}")
+            appendLog("sendDirect(out-of-bounds) status=${newEngine.sendDirect(direct, 4, 4)}")
             appendLog("stop queued=${newEngine.stop()}")
 
         } catch (e: RuntimeException) {

@@ -6,6 +6,7 @@ import java.util.Arrays;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
+import java.nio.ByteBuffer;
 
 /**
  * 所有 RtcEngineListener 回调都运行在独立的 Java 单线程（rtc-callback)上。
@@ -65,6 +66,16 @@ public final class RtcEngine implements AutoCloseable {
             throw new IllegalArgumentException("data is null");
         }
         return NativeBridge.sendData(requireHandle(), data);
+    }
+
+    public synchronized int sendDirect(ByteBuffer buffer, int offset, int size) {
+        if (buffer == null) {
+            throw new IllegalArgumentException("buffer is null");
+        }
+        if (!buffer.isDirect()) {
+            throw new IllegalArgumentException("DirectByteBuffer required");
+        }
+        return NativeBridge.sendDirectBuffer(requireHandle(), buffer, offset, size);
     }
 
     public synchronized int stop() {
